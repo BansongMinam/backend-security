@@ -25,6 +25,6 @@ public class DocumentController {
 
   @GetMapping(value = "/{id}/preview", produces = "text/plain")
   public String preview(@PathVariable long id) {
-    return service.preview(id);
+    return service.preview(Actor.current(), id);
   }
 }

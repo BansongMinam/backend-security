@@ -29,9 +29,12 @@ public class DocumentRepository {
         .orElseThrow(ApiException::missing);
   }
 
-  public Map<String, Object> rendition(long id) {
+  public Map<String, Object> rendition(UUID org, long id) {
     return jdbc
-        .queryForList("SELECT title,body FROM document WHERE id=? AND archived=false", id)
+        .queryForList(
+            "SELECT title,body FROM document WHERE organization_id=? AND id=? AND archived=false",
+            org,
+            id)
         .stream()
         .findFirst()
         .orElseThrow(ApiException::missing);
