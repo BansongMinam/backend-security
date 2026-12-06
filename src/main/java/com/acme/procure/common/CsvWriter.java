@@ -19,6 +19,10 @@ public final class CsvWriter {
   }
 
   private static String cell(Object value) {
-    return "\"" + String.valueOf(value == null ? "" : value).replace("\"", "\"\"") + "\"";
+    String text = value == null ? "" : String.valueOf(value);
+    // 스프레드시트가 수식으로 해석하는 시작 문자는 작은따옴표를 붙여 텍스트로 고정한다.
+    if (!(value instanceof Number) && !text.isEmpty() && "=+-@\t\r".indexOf(text.charAt(0)) >= 0)
+      text = "'" + text;
+    return "\"" + text.replace("\"", "\"\"") + "\"";
   }
 }
