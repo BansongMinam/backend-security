@@ -22,8 +22,6 @@ public class SupportController {
       return Map.of(
           "service", "procureflow",
           "javaVersion", System.getProperty("java.version"),
-          "workingDirectory", System.getProperty("user.dir"),
-          "databaseUrl", metadata.getURL(),
           "databaseVersion", metadata.getDatabaseProductVersion(),
           "driver", metadata.getDriverVersion());
     }
