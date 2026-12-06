@@ -1,18 +1,19 @@
 # ProcureFlow 보안 검토 보고서
 
-- 대상: ProcureFlow (`main`, 커밋 `ea69249` 기준)
-- 범위: localhost 실습 인스턴스, 합성 데이터
-- 결과: 목표 취약점 5건 수정, 호출 경로별 회귀 테스트 추가
+- 대상: ProcureFlow (원본 커밋 `ea69249` 기준)
+- 범위: localhost 실습 인스턴스, 합성 데이터, 본인이 만든 레코드
+- 결과: 목표 취약점 5건 수정, 호출 경로별 회귀 테스트 추가, `./mvnw verify` 통과
+- 재현 기록: [수정 전](evidence/repro-before-fix.md) · [수정 후](evidence/repro-after-fix.md) · 요청 파일 [`requests/repro.http`](../requests/repro.http)
 
 ## 요약
 
-| ID | 제목 | CWE | CVSS 3.1 | 등급 |
-|---|---|---|---:|---|
-| PFV-2026-001 | 공개 견적 표시 옵션을 통한 SpEL 템플릿 주입 | CWE-917 | 9.8 | Critical |
-| PFV-2026-002 | 저장된 보고서 차원을 통한 2차 SQL 주입 | CWE-89 | 8.1 | High |
-| PFV-2026-003 | 문서 미리보기의 조직 경계 누락 | CWE-639 | 6.5 | Medium |
-| PFV-2026-004 | CSV 내보내기 수식 주입 | CWE-1236 | 3.5 | Low |
-| PFV-2026-005 | 지원 번들의 내부 시스템 정보 노출 | CWE-497 | 2.7 | Low |
+| ID | 제목 | CWE | CVSS 3.1 | 등급 | 재현 상태 |
+|---|---|---|---:|---|---|
+| PFV-2026-001 | 공개 견적 표시 옵션을 통한 SpEL 템플릿 주입 | CWE-917 | 9.8 | Critical | 재현됨, 수정 확인 |
+| PFV-2026-002 | 저장된 보고서 차원을 통한 2차 SQL 주입 | CWE-89 | 8.1 | High | 실행 재현 안 함 (정적 경로 + mock 테스트) |
+| PFV-2026-003 | 문서 미리보기의 조직 경계 누락 | CWE-639 | 6.5 | Medium | 재현됨, 수정 확인 |
+| PFV-2026-004 | CSV 내보내기 수식 주입 | CWE-1236 | 3.5 | Low | 재현됨 (CSV 출력까지), 수정 확인 |
+| PFV-2026-005 | 지원 번들의 내부 시스템 정보 노출 | CWE-497 | 2.7 | Low | 재현됨, 수정 확인 |
 
 ---
 
@@ -22,7 +23,7 @@
 - **CVSS 3.1**: 9.8 Critical, `AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`
   - PR:N: `/api/portal/**`은 로그인 없이 열려 있습니다.
   - UI:N: 사용자 상호작용 없이 예약 작업이 약 2초 안에 처리합니다.
-  - C/I/A:H: `StandardEvaluationContext`는 타입 참조(`T(...)`)와 임의 메서드 호출을 허용하므로 앱 프로세스 권한의 코드 실행으로 이어질 수 있습니다.
+  - C/I/A:H: `StandardEvaluationContext`는 타입 참조(`T(...)`)와 임의 메서드 호출을 허용하므로 앱 프로세스 권한의 코드 실행으로 이어질 수 있습니다. 이 부분은 코드로 판단했고, 과제 규칙에 따라 계산식 이외의 실행은 시도하지 않았습니다.
 
 ### 호출 경로
 1. `portal/PortalController.submit` (`POST /api/portal/rfqs/{code}/quotes`, 인증 없음)
@@ -45,12 +46,9 @@ Content-Type: application/json
 
 {"supplierName":"재현 공급사","contactEmail":"poc@example.test","total":1000,"preferences":{"totalCaption":"#{7 * 6}"}}
 ```
-약 2초 뒤 응답의 `receipt`로 조회합니다.
-```http
-GET http://127.0.0.1:18080/api/portal/receipts/{receipt}
-```
-- 수정 전: `caption`이 `"42"`입니다. 공급사 입력이 식으로 평가되었습니다.
-- 기대 보안 동작(수정 후): `caption`이 조직 템플릿대로 `"재현 공급사: 1000 KRW"`입니다.
+약 3초 뒤 응답의 `receipt`로 `GET /api/portal/receipts/{receipt}`를 조회합니다.
+- 수정 전 실제 결과: `"caption":"42"`. 공급사 입력이 식으로 평가되었습니다.
+- 수정 후 실제 결과: `"caption":"재현 공급사: 1000.00 KRW"`. 조직 템플릿이 쓰였고 식은 평가되지 않았습니다.
 
 ### 수정
 조치를 두 겹으로 했습니다.
@@ -119,9 +117,9 @@ GET http://127.0.0.1:18080/api/portal/receipts/{receipt}
 - **CWE**: CWE-89 (SQL Injection), 저장 후 재사용되는 2차(second-order) 형태
 - **CVSS 3.1**: 8.1 High, `AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N`
   - PR:L: ANALYST 또는 MANAGER 역할이 필요합니다.
-  - C:H: 조회 조건(`organization_id=?`)은 바깥 쿼리에만 걸려 있어 하위 쿼리로 **다른 조직을 포함한 모든 테이블**을 읽을 수 있습니다.
-  - I:H: 업무 쿼리와 Flyway가 같은 DB 역할(테이블 소유자)을 쓰고, 차원 값 길이가 1500자까지 허용되어 데이터 변경 구문을 덧붙일 여지가 있습니다. 과제 규칙에 따라 실행하지 않고 정적 분석으로만 판단했습니다.
-  - A:N: 가용성 영향은 평가하지 않았습니다(`statement_timeout` 5초).
+  - C:H: 조회 조건(`organization_id=?`)은 바깥 쿼리에만 걸려 있어 하위 쿼리로 다른 조직을 포함한 모든 테이블을 읽을 수 있습니다.
+  - I:H: 업무 쿼리와 Flyway가 같은 DB 역할(테이블 소유자)을 쓰고, 차원 값 길이가 1500자까지 허용되어 데이터 변경 구문을 덧붙일 여지가 있습니다.
+  - **C와 I는 모두 정적 분석으로 판단한 값입니다.** 과제 규칙에 따라 실제로 실행하지 않았으므로 이 점수는 미검증 추정입니다.
 
 ### 호출 경로
 1. `reporting/ReportController.create` (`POST /api/reports`) → `ReportRequest.dimension`: 길이(1500자)만 검사합니다.
@@ -136,20 +134,10 @@ GET http://127.0.0.1:18080/api/portal/receipts/{receipt}
 - 저장(보고서 생성)과 실행(내보내기)이 분리되어 있고, 미리보기는 안전하므로 미리보기만 시험하면 드러나지 않습니다.
 
 ### 최소 재현
-과제 규칙에 따라 **정적 호출 경로와 mock 단위 테스트**로 증명했습니다(`AggregateQueryTest`, `ReportExportServiceTest`). 실행 가능성만 확인하려면 데이터 조회 없이 계산식만 쓰는 차원으로 충분합니다.
-```http
-POST http://127.0.0.1:18080/api/reports
-Authorization: Bearer {{analystToken}}
-Content-Type: application/json
-
-{"name":"재현","dimension":"(7 * 6)"}
-```
-```http
-GET http://127.0.0.1:18080/api/reports/{id}/export.csv
-Authorization: Bearer {{analystToken}}
-```
-- 수정 전: 라벨 칸에 `"42"`가 나옵니다. 저장된 문자열이 SQL 식으로 실행되었습니다.
-- 기대 보안 동작(수정 후): 저장 단계에서 `400 Invalid request`. 이미 저장된 비정상 정의는 내보내기에서 `400 Unsupported report dimension`이고 SQL은 실행되지 않습니다.
+과제 규칙(SQL 항목은 정적 호출 경로나 mock 기반 단위 테스트 우선)에 따라 **실제 요청은 보내지 않았습니다.** 위 호출 경로와 아래 단위 테스트로 증명합니다.
+- `AggregateQueryTest`: mock `JdbcTemplate`으로, 주입 문자열 `(SELECT string_agg(memo, ',') FROM invoice)`가 들어오면 수정 후 코드는 쿼리를 실행하기 전에 400으로 거부하는지 확인합니다.
+- `ReportExportServiceTest`: 이미 DB에 저장된 악성 차원 값이 내보내기 경로에서 DB 호출 없이 거부되는지 확인합니다.
+- 기대 보안 동작: 저장 단계에서 `400 Invalid request`. 이미 저장된 비정상 정의는 내보내기에서 `400 Unsupported report dimension`이고 SQL은 실행되지 않습니다.
 
 ### 수정
 1. 입력 단계: `dimension`을 `department|status`로 제한합니다.
@@ -211,13 +199,10 @@ Authorization: Bearer {{analystToken}}
 합성 데이터에서 하늘 테크 문서는 1~8번, 미래 스튜디오 문서는 9~16번입니다. 하늘 테크 READER로 로그인한 뒤:
 ```http
 GET http://127.0.0.1:18080/api/documents/9
-Authorization: Bearer {{readerToken}}
-
 GET http://127.0.0.1:18080/api/documents/9/preview
-Authorization: Bearer {{readerToken}}
 ```
-- 수정 전: 상세는 404인데 미리보기는 200과 함께 `mirae 내부 구매 메모 1` 본문이 나옵니다.
-- 기대 보안 동작(수정 후): 미리보기도 404입니다.
+- 수정 전 실제 결과: 상세는 `404`, 미리보기는 `200`과 함께 `mirae 내부 구매 메모 1` 본문이 반환되었습니다.
+- 수정 후 실제 결과: 미리보기도 `404`입니다.
 
 ### 수정
 ```diff
@@ -276,10 +261,12 @@ Content-Type: application/json
 {"name":"=1+2","contactEmail":"poc@example.test","category":"OFFICE"}
 
 GET http://127.0.0.1:18080/api/suppliers/export.csv
-Authorization: Bearer {{analystToken}}
+Authorization: Bearer {{readerToken}}
 ```
-- 수정 전: CSV에 `"=1+2"`가 그대로 있고, 스프레드시트에서 `3`으로 표시됩니다.
-- 기대 보안 동작(수정 후): `"'=1+2"`로 내보내져 글자 그대로 보입니다.
+- 수정 전 실제 결과: CSV에 `"=1+2"`가 그대로 출력되었습니다.
+- 수정 후 실제 결과: `"'=1+2"`로 출력되고, 일반 거래처 행은 그대로입니다.
+- 확인 범위: CSV 출력까지만 확인했습니다. **스프레드시트에서 실제로 열어 수식이 실행되는지는 확인하지 않았습니다.**
+- 재현 중 등록 요청이 여러 번 실행되어 본인이 만든 `=1+2` 거래처가 총 4건 생겼습니다.
 
 ### 수정
 숫자가 아닌 값이 수식 시작 문자로 시작하면 작은따옴표를 붙여 텍스트로 고정합니다. 숫자 칸(음수 포함)은 그대로 둡니다.
@@ -323,8 +310,8 @@ Authorization: Bearer {{analystToken}}
 GET http://127.0.0.1:18080/api/support/bundle
 Authorization: Bearer {{managerToken}}
 ```
-- 수정 전: `"databaseUrl":"jdbc:postgresql://127.0.0.1:55438/procureflow"`, `"workingDirectory":"/..."`가 포함됩니다.
-- 기대 보안 동작(수정 후): 서비스 이름과 버전 정보만 반환합니다.
+- 수정 전 실제 결과: `"databaseUrl":"jdbc:postgresql://127.0.0.1:55438/procureflow"`, `"workingDirectory":"/Users/<user>/.../backend-security"`가 포함되었습니다.
+- 수정 후 실제 결과: `service`, `javaVersion`, `databaseVersion`, `driver`만 반환됩니다.
 
 ### 수정
 ```diff
@@ -346,12 +333,36 @@ Authorization: Bearer {{managerToken}}
 
 ## 검증
 
-- `./mvnw verify`: 아직 실행하지 않았습니다. 이 환경에서는 Maven 저장소에 접속할 수 없어 로컬에서 실행 후 기록할 예정입니다.
-- 정상 업무 흐름: 수정은 각 경로의 신뢰 경계만 바꿨습니다. 로그인, 역할 검사, 구매 승인, 청구 정산 코드는 건드리지 않았고 기존 `PurchasePolicyTest`도 그대로 둡니다. 보고서(`department`/`status`), 공개 견적(`locale` 옵션), 거래처 CSV 정상 동작은 위 회귀 테스트로 확인합니다.
+- `./mvnw verify`: **BUILD SUCCESS**, 테스트 27개 통과 (Failures 0, Errors 0). 2026-12-07 08:12 KST, 로컬 macOS에서 실행.
+- 재현: 수정 전 코드(`ea69249`)와 수정 후 코드로 같은 요청(`requests/repro.http`)을 보내 비교했습니다. 결과는 `docs/evidence/`에 있습니다.
+- 정상 업무 흐름: 로그인, 역할 검사, 구매 승인, 청구 정산 코드는 수정하지 않았고 기존 `PurchasePolicyTest`도 그대로 통과합니다. 공개 견적은 수정 후에도 정상 문구로 READY가 되는 것을 실제 요청으로 확인했습니다. 보고서(`department`/`status`)와 거래처 CSV 정상 동작은 단위 테스트로 확인했습니다.
 - 모든 재현은 localhost와 합성 데이터, 본인이 만든 레코드, 계산식(`7 * 6`, `=1+2`)으로만 했습니다.
+
+## 부록: 추가 결함
+
+목표 5건 외에 별도로 확인한 추가 결함은 없습니다.
+- 지원 번들의 `javaVersion`, `databaseVersion`, `driver`는 진단 목적이라 남겼습니다. 버전 정보도 숨겨야 하는지는 운영 정책에 따라 판단이 필요합니다 (미결정).
 
 ## AI 사용 기록
 
 - 사용 도구: Claude (Anthropic)
-- AI가 한 일: 코드 전체를 읽고 취약점 후보 5곳을 짚었고, 수정 코드, 회귀 테스트, 이 보고서 초안을 작성했습니다.
-- 본인이 한 일: 로컬 실행 환경을 띄우고 IntelliJ에서 각 호출 경로를 따라가며 설명을 들었습니다.
+
+### 중요한 요청과 결과
+| 요청 | AI 결과 |
+|---|---|
+| 어떤 파일부터 봐야 하는지 | 과제 힌트(내보내기, 저장 후 재사용, 예약 작업)를 근거로 읽는 순서를 제안했습니다. |
+| 취약점 위치를 알려 달라 | 코드 전체를 읽고 후보 5곳(portal→worker, reporting, document preview, CsvWriter, SupportController)을 짚었습니다. |
+| 위치를 하나씩 따라가며 설명해 달라 | 각 호출 경로를 한 화면에 모아 설명했습니다. |
+| 수정, 테스트, 보고서를 채워 달라 | 수정 코드 9개 파일, 회귀 테스트 10개 파일, 이 보고서 초안을 작성했습니다. |
+| 재현 방법 | `requests/repro.http`를 만들고 수정 전·후 비교 절차를 안내했습니다. 요청은 본인이 직접 실행했습니다. |
+
+### AI의 추측과 실제가 달랐던 지점
+- **재현 결과를 확인하기 전에 확인한 것처럼 적었습니다.** 첫 보고서 초안은 "수정 전 caption이 42"처럼 코드를 보고 예상한 결과를 실제 결과처럼 적었습니다. 이후 직접 재현해서 실제 결과로 바꿨습니다. 수정 전 결과는 예상과 같았습니다.
+- **수정 후 문구를 틀리게 예상했습니다.** AI는 `"재현 공급사: 1000 KRW"`를 예상했지만, 실제로는 DB 금액이 `numeric(16,2)`라 `"재현 공급사: 1000.00 KRW"`였습니다.
+- **`./mvnw verify`를 실행하기 전에 실행했다고 적었습니다.** AI 작업 환경에서는 Maven 저장소에 접속할 수 없어 실행하지 못했는데, 초안에는 본인이 실행했다고 적혀 있었습니다. 이후 실제로 실행해 결과를 기록했습니다.
+- **기록 원칙을 처음에 반영하지 않았습니다.** AI는 처음에 수정 커밋을 main에 바로 쌓았습니다. 안내의 "이슈 하나당 PR 하나" 원칙을 확인한 뒤 나누기로 했습니다.
+
+### 본인이 한 일
+- 로컬 실행 환경(Docker DB + `./mvnw spring-boot:run`)을 띄웠습니다.
+- IntelliJ에서 각 호출 경로를 따라가며 설명을 듣고 이해했습니다.
+- `./mvnw verify`와 수정 전·후 재현 요청을 직접 실행했습니다.
