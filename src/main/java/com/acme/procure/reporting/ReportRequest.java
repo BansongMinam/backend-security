@@ -3,4 +3,5 @@ package com.acme.procure.reporting;
 import jakarta.validation.constraints.*;
 
 public record ReportRequest(
-    @NotBlank @Size(max = 100) String name, @NotBlank @Size(max = 1500) String dimension) {}
+    @NotBlank @Size(max = 100) String name,
+    @NotBlank @Pattern(regexp = "department|status") String dimension) {}
