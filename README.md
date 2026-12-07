@@ -56,6 +56,36 @@ macOS에서 `LC_ALL=C` 때문에 한글 경로가 `???`로 바뀌면 `LC_ALL=en_
 | `DB_PASSWORD` | `local-classroom-db` | 로컬 실습용 DB 비밀번호 |
 | `WORKER_DELAY_MS` | `2000` | 견적 문서 작업 주기 |
 
+## 보안 검토 결과 확인
+
+취약점 5건의 분석, 수정, 재현 기록은 [`docs/SECURITY_REPORT.md`](docs/SECURITY_REPORT.md)에 있습니다.
+
+### 1. 테스트
+
+```sh
+./mvnw verify
+```
+
+`BUILD SUCCESS`와 함께 회귀 테스트를 포함한 27개 테스트가 통과해야 합니다. 이 단계는 DB가 필요 없습니다.
+
+### 2. 재현 (수정 전 · 수정 후 비교)
+
+1. DB를 켭니다: `docker compose up -d db`
+   - 일부 Docker 환경에서는 `internal` 네트워크 때문에 호스트에서 `127.0.0.1:55438`로 DB에 접속되지 않습니다. 이때는 `compose.yaml` 옆에 아래 `compose.override.yaml`을 두고 다시 실행합니다.
+     ```yaml
+     services:
+       db:
+         networks: [classroom, hostaccess]
+     networks:
+       hostaccess: {}
+     ```
+2. 수정 전 코드로 실행합니다: `git switch --detach ea69249` → `./mvnw spring-boot:run`
+3. IntelliJ HTTP Client로 [`requests/repro.http`](requests/repro.http)를 위에서부터 한 블록씩 실행합니다. 견적 접수 뒤 영수증 조회는 약 3초 기다렸다가 실행합니다.
+4. 앱을 끄고 수정 코드로 돌아와 다시 실행합니다: `git switch main` → `./mvnw spring-boot:run`
+5. 같은 요청을 보내 결과를 비교합니다. 기대 결과는 [`docs/evidence/`](docs/evidence/)에 있습니다.
+
+재현 요청은 localhost, 합성 데이터, 본인이 만든 레코드, 계산식만 사용합니다. SQL 항목(PFV-2026-002)은 과제 규칙에 따라 요청을 보내지 않고 단위 테스트로 확인합니다.
+
 ## 종료와 초기화
 
 ```sh
