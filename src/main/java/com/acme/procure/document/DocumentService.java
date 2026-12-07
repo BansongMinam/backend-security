@@ -20,8 +20,8 @@ public class DocumentService {
     return repository.get(actor.organizationId(), id);
   }
 
-  public String preview(long id) {
-    var row = repository.rendition(id);
+  public String preview(Actor actor, long id) {
+    var row = repository.rendition(actor.organizationId(), id);
     return row.get("title") + "\n\n" + row.get("body");
   }
 }
